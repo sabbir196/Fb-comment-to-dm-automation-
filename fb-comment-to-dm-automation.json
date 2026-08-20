@@ -1,0 +1,787 @@
+{
+  "name": "Facebook Comment-to-DM AI Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "fb-comment-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1a1a1a1a-0001-4000-8000-000000000001",
+      "name": "Webhook - GET (Verification)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1500, -100],
+      "webhookId": "fb-comment-webhook-get"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fb-comment-webhook",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "1a1a1a1a-0002-4000-8000-000000000002",
+      "name": "Webhook - POST (Events)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1500, 500],
+      "webhookId": "fb-comment-webhook-post",
+      "notes": "rawBody is enabled so the exact payload bytes are available for HMAC signature verification."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-1",
+              "leftValue": "={{ $json.query['hub.mode'] }}",
+              "rightValue": "subscribe",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-2",
+              "leftValue": "={{ $json.query['hub.verify_token'] }}",
+              "rightValue": "={{ $env.FB_VERIFY_TOKEN }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0003-4000-8000-000000000003",
+      "name": "If - Verify Facebook Webhook",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-1280, -100],
+      "notes": "Checks hub.mode = subscribe AND hub.verify_token matches FB_VERIFY_TOKEN env variable"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1a1a1a1a-0004-4000-8000-000000000004",
+      "name": "Respond - Return hub.challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [-1060, -200]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "1a1a1a1a-0005-4000-8000-000000000005",
+      "name": "Respond - Verification Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [-1060, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "EVENT_RECEIVED",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1a1a1a1a-0006-4000-8000-000000000006",
+      "name": "Respond - Event Received",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [-1280, 380],
+      "notes": "Answers Facebook with 200 immediately so it does not retry the delivery. Processing continues in parallel."
+    },
+    {
+      "parameters": {
+        "jsCode": "const CryptoJS = require('crypto-js');\n\nconst secret = $env.FB_APP_SECRET;\nif (!secret) {\n  throw new Error('FB_APP_SECRET is not set. Add it as an environment variable in your n8n instance (Meta App Dashboard → Settings → Basic → App Secret).');\n}\n\n// With rawBody enabled on the webhook, $json.body is the exact raw payload string.\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body);\nconst received = String($json.headers['x-hub-signature-256'] || '').replace(/^sha256=/, '');\nconst expected = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);\n\nlet validSignature = received.length > 0 && received.length === expected.length;\nfor (let i = 0; i < expected.length && validSignature; i++) {\n  if (received.charCodeAt(i) !== expected.charCodeAt(i)) validSignature = false;\n}\n\nlet parsedBody = {};\ntry {\n  parsedBody = typeof $json.body === 'string' ? JSON.parse($json.body) : $json.body;\n} catch (e) {\n  parsedBody = {};\n}\n\nreturn [{ json: { body: parsedBody, headers: $json.headers, query: $json.query, validSignature } }];"
+      },
+      "id": "1a1a1a1a-0016-4000-8000-000000000016",
+      "name": "Code - Verify Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1280, 560],
+      "notes": "Verifies X-Hub-Signature-256 (HMAC-SHA256 of the raw body, keyed with FB_APP_SECRET). Also parses the raw body back to JSON so downstream nodes work as before."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-sig",
+              "leftValue": "={{ $json.validSignature }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0017-4000-8000-000000000017",
+      "name": "If - Valid Signature",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-1060, 560],
+      "notes": "Drops events whose signature does not match. A 200 was already sent, so Facebook will not retry dropped events."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-field",
+              "leftValue": "={{ $json.body.entry[0].changes[0].field }}",
+              "rightValue": "feed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-item",
+              "leftValue": "={{ $json.body.entry[0].changes[0].value.item }}",
+              "rightValue": "comment",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0007-4000-8000-000000000007",
+      "name": "If - Only Comment Events",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-840, 500],
+      "notes": "Ignores likes, shares, reactions, and other page events"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-1",
+              "name": "postId",
+              "type": "string",
+              "value": "={{ $json.body.entry[0].changes[0].value.post_id }}"
+            },
+            {
+              "id": "assign-2",
+              "name": "userName",
+              "type": "string",
+              "value": "={{ $json.body.entry[0].changes[0].value.from.name }}"
+            },
+            {
+              "id": "assign-3",
+              "name": "userComment",
+              "type": "string",
+              "value": "={{ $json.body.entry[0].changes[0].value.message }}"
+            },
+            {
+              "id": "assign-4",
+              "name": "commentId",
+              "type": "string",
+              "value": "={{ $json.body.entry[0].changes[0].value.comment_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0008-4000-8000-000000000008",
+      "name": "Extract Comment Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-620, 500]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Campaigns"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0009-4000-8000-000000000009",
+      "name": "Google Sheets - Read Campaigns",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-400, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collapse ALL campaign rows into a single item so the AI Agent runs exactly once\n// (instead of once per campaign row).\nconst campaigns = $input.all().map(i => i.json);\nconst comment = $('Extract Comment Data').first().json;\n\nreturn [{\n  json: {\n    postId: comment.postId,\n    userName: comment.userName,\n    userComment: comment.userComment,\n    commentId: comment.commentId,\n    campaigns,\n  },\n}];"
+      },
+      "id": "1a1a1a1a-0018-4000-8000-000000000018",
+      "name": "Code - Prepare Agent Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-180, 500],
+      "notes": "Fixes two problems: (1) the AI Agent now runs once, not once per campaign row; (2) the prompt can read comment data via $json instead of undefined fields."
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "id": "1a1a1a1a-0010-4000-8000-000000000010",
+      "name": "OpenRouter Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [-60, 700],
+      "credentials": {
+        "openRouterApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"isValid\": \"boolean\",\n  \"dmMessage\": \"string\",\n  \"publicReply\": \"string\"\n}"
+      },
+      "id": "1a1a1a1a-0011-4000-8000-000000000011",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [140, 700]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Post ID: {{ $json.postId }}\nUser Name: {{ $json.userName }}\nUser Comment: {{ $json.userComment }}\n\nCampaign data (from Google Sheets): {{ JSON.stringify($json.campaigns) }}",
+        "options": {
+          "systemMessage": "You are a moderator and customer support assistant.\n\nYour tasks:\n1. Read campaign data from Google Sheets (Campaign Name, Post ID, Trigger Keyword, Resource Link).\n2. Match the incoming Post ID. If the post does not match any campaign, set isValid = false.\n3. Detect whether the user's comment expresses genuine intent to receive the resource (matching the Trigger Keyword).\n4. Ignore irrelevant or abusive comments (isValid = false).\n5. Write dmMessage and publicReply in Bengali. If the commenter clearly writes in another language, reply in that language instead.\n\nOutput MUST follow this exact JSON schema:\n{\n  \"isValid\": boolean,\n  \"dmMessage\": string,\n  \"publicReply\": string\n}\n\nIf isValid = false, keep dmMessage and publicReply as empty strings."
+        },
+        "hasOutputParser": true
+      },
+      "id": "1a1a1a1a-0012-4000-8000-000000000012",
+      "name": "AI Agent - Intent Detection",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.9,
+      "position": [40, 500]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-isvalid",
+              "leftValue": "={{ $json.output.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0013-4000-8000-000000000013",
+      "name": "If - isValid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [260, 500]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sent DMs"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0019-4000-8000-000000000019",
+      "name": "Google Sheets - Read Sent DMs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [480, 380],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "notes": "Reads the duplicate-protection log. An empty tab returns 0 rows — the Merge node handles that gracefully."
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "1a1a1a1a-0020-4000-8000-000000000020",
+      "name": "Merge - With Sent Log",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [700, 460],
+      "notes": "Appends the Sent DMs rows after the flow item. Keeps the flow alive even when the Sent DMs tab is still empty."
+    },
+    {
+      "parameters": {
+        "jsCode": "// After the Merge: the FIRST item is the flow item (AI Agent output),\n// the remaining items are rows from the \"Sent DMs\" tab.\nconst [flowItem, ...sentRows] = items;\nconst extracted = $('Extract Comment Data').first().json;\nconst commentId = String(extracted.commentId ?? '');\n\nconst alreadySent = sentRows.some(\n  row => String(row.json['Comment ID'] ?? '') === commentId\n);\n\nreturn [{\n  json: {\n    ...flowItem.json,\n    alreadySent,\n    commentId: extracted.commentId,\n    postId: extracted.postId,\n    userName: extracted.userName,\n  },\n}];"
+      },
+      "id": "1a1a1a1a-0021-4000-8000-000000000021",
+      "name": "Code - Duplicate Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 460],
+      "notes": "Sets alreadySent = true when this comment ID was already handled (protects against Facebook webhook retries and repeated comments)."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-dup",
+              "leftValue": "={{ $json.alreadySent }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0022-4000-8000-000000000022",
+      "name": "If - Already Sent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1140, 460],
+      "notes": "true = already handled → drop (no duplicate DM). false = new → send DM, post reply, log it."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v25.0/me/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.FB_PAGE_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  recipient: { comment_id: $('Extract Comment Data').first().json.commentId },\n  message: { text: $json.output.dmMessage }\n}) }}",
+        "options": {}
+      },
+      "id": "1a1a1a1a-0014-4000-8000-000000000014",
+      "name": "HTTP Request - Send DM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 340],
+      "onError": "continueRegularOutput",
+      "notes": "Private reply via recipient.comment_id. Token is sent as a Bearer header (never in the URL). onError = continue: if the user has DMs disabled from Pages this fails, but the workflow keeps going so the public reply still gets posted."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v25.0/{{ $('Extract Comment Data').first().json.commentId }}/comments",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.FB_PAGE_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: $json.output.publicReply }) }}",
+        "options": {}
+      },
+      "id": "1a1a1a1a-0015-4000-8000-000000000015",
+      "name": "HTTP Request - Send Public Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 500],
+      "notes": "Public reply under the comment. Token is sent as a Bearer header (never in the URL)."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sent DMs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Comment ID": "={{ $json.commentId }}",
+            "Post ID": "={{ $json.postId }}",
+            "User Name": "={{ $json.userName }}",
+            "Sent At": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "col-comment-id",
+              "displayName": "Comment ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "col-post-id",
+              "displayName": "Post ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "col-user-name",
+              "displayName": "User Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "col-sent-at",
+              "displayName": "Sent At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "1a1a1a1a-0023-4000-8000-000000000023",
+      "name": "Google Sheets - Log Sent DM",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1360, 660],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "notes": "Records the handled comment ID so retries or repeated comments never trigger a second DM."
+    }
+  ],
+  "connections": {
+    "Webhook - GET (Verification)": {
+      "main": [
+        [
+          {
+            "node": "If - Verify Facebook Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - POST (Events)": {
+      "main": [
+        [
+          {
+            "node": "Respond - Event Received",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code - Verify Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If - Verify Facebook Webhook": {
+      "main": [
+        [
+          {
+            "node": "Respond - Return hub.challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Verification Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Verify Signature": {
+      "main": [
+        [
+          {
+            "node": "If - Valid Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If - Valid Signature": {
+      "main": [
+        [
+          {
+            "node": "If - Only Comment Events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "If - Only Comment Events": {
+      "main": [
+        [
+          {
+            "node": "Extract Comment Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Extract Comment Data": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Read Campaigns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Read Campaigns": {
+      "main": [
+        [
+          {
+            "node": "Code - Prepare Agent Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Prepare Agent Input": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Intent Detection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent - Intent Detection",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent - Intent Detection",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Intent Detection": {
+      "main": [
+        [
+          {
+            "node": "If - isValid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If - isValid": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Read Sent DMs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge - With Sent Log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Google Sheets - Read Sent DMs": {
+      "main": [
+        [
+          {
+            "node": "Merge - With Sent Log",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge - With Sent Log": {
+      "main": [
+        [
+          {
+            "node": "Code - Duplicate Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Duplicate Check": {
+      "main": [
+        [
+          {
+            "node": "If - Already Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If - Already Sent": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request - Send DM",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP Request - Send Public Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets - Log Sent DM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
